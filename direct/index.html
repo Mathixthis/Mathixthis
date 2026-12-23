@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="referrer" content="origin">
+<title>Suivi en direct · NextMe</title><link rel="stylesheet" href="leaflet.css">
+<style>
+@font-face{font-family:B;font-weight:400;src:url(barlow-latin-400-normal.woff2)}@font-face{font-family:B;font-weight:600;src:url(barlow-latin-600-normal.woff2)}@font-face{font-family:C;font-weight:700;src:url(barlow-condensed-latin-700-normal.woff2)}
+*{box-sizing:border-box;margin:0}html,body{height:100%}body{font:400 17px/1.4 B,sans-serif;color:#12302b;background:#e9efec;display:flex;flex-direction:column}
+#map{flex:1;min-height:0;background:#dfe7e1}.leaflet-container{font:400 12px B,sans-serif}
+#pan{background:#fff;padding:16px 18px calc(16px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;margin-top:-18px;position:relative;z-index:1000}
+#pan>div{max-width:640px;margin:auto}h1{font:700 27px/1.1 C}#st{color:#55706a;margin-top:4px}#st.old{color:#a4331f;font-weight:600}
+#nu{display:flex;justify-content:space-between;gap:12px;margin-top:14px}#nu b{display:block;font:700 29px/1 C;font-variant-numeric:tabular-nums}#nu span{font-size:15px;color:#55706a}
+.b{display:flex;gap:10px;margin-top:14px}.b a,.b button{flex:1;font:600 16px B;text-align:center;text-decoration:none;color:#12302b;background:#dbe7e2;border:0;border-radius:12px;padding:14px 8px;cursor:pointer}.b a:focus-visible,.b button:focus-visible{outline:3px solid #e0a21b}
+.me{width:26px;height:26px;border-radius:13px;background:#c8432a;border:4px solid #fff;box-shadow:0 1px 6px #0007}.me.old{background:#7d8b86}[hidden]{display:none!important}
+</style></head><body>
+<div id="map"></div><div id="pan"><div><h1 id="ti">Suivi en direct</h1><p id="st" role="status">Connexion...</p><div id="nu" hidden></div><div class="b" id="bt" hidden><button id="ce">Recentrer</button><a id="go" target="_blank" rel="noopener">Y aller</a></div></div></div>
+<script src="leaflet.js"></script><script>
+'use strict';
+/* Le lien contient : #sujet.clé  (et .relais en option). Ce qui suit le # n'est jamais envoyé à un serveur : le déchiffrement se fait ici, dans le navigateur. */
+const $ = i => document.getElementById(i), un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+let key, topic, server = 'https://ntfy.sh', last = '', D = null, map, me, tr, rt, follow = true, fails = 0, timer;
+function poly(s) { const o = []; let i = 0, a = 0, b = 0; const n = () => { let r = 0, h = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << h; h += 5; } while (c >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }; while (i < s.length) { a += n(); b += n(); o.push([a / 1e5, b / 1e5]); } return o; }
+const hms = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(Math.round(s % 60)).padStart(2, '0'); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + x; };
+const ago = s => s < 60 ? 'il y a ' + Math.max(1, Math.round(s)) + ' s' : s < 3600 ? 'il y a ' + Math.round(s / 60) + ' min' : 'il y a ' + Math.floor(s / 3600) + ' h ' + Math.round(s / 60 % 60) + ' min';
+async function open_(m) { const d = un64(m), p = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12)); return JSON.parse(new TextDecoder().decode(p)); }
+async function read(since) { const r = await fetch(server + '/' + topic + '/json?poll=1&since=' + since, { cache: 'no-store' }); if (!r.ok) throw r.status; return (await r.text()).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return {}; } }).filter(m => m.event === 'message' && m.message); }
+async function poll() {
+  clearTimeout(timer); let wait = 15000;
+  try {
+    let l; if (last) l = await read(last); else { try { l = await read('latest'); } catch (e) { l = []; } if (!l.length) l = await read('12h'); }
+    for (const m of l.reverse()) { try { const x = await open_(m.message); last = m.id; if (!D || x.t >= D.t) D = x; break; } catch (e) { } } fails = 0;
+  } catch (e) { fails++; wait = Math.min(120000, 20000 * fails); }
+  draw(); if (!D || D.s !== 'end') timer = setTimeout(poll, document.hidden ? 60000 : wait);
+}
+function draw() {
+  if (!D) { $('st').textContent = fails ? 'Connexion impossible pour l\'instant, nouvel essai...' : 'Pas encore de position. Cette page se met à jour toute seule. Un lien expire 12 h après la course.'; return; }
+  const age = Date.now() / 1000 - D.t, end = D.s === 'end', old = !end && age > 600, w = D.n || 'Le coureur';
+  $('ti').textContent = end ? w + ' a terminé' : D.s === 'ready' ? w + ' se prépare' : D.s === 'pause' ? w + ' est en pause' : w + ' court en ce moment'; document.title = $('ti').textContent;
+  $('st').textContent = (old ? 'Plus de nouvelles depuis ' + ago(age).replace('il y a ', '') + '. Le plus souvent, c\'est une zone sans réseau.' : (end ? 'Arrivé ' : 'Position ') + ago(age)) + (D.b >= 0 && !end ? ' · batterie ' + D.b + ' %' : ''); $('st').className = old ? 'old' : '';
+  const n = [[(D.d / 1000).toFixed(2).replace('.', ','), 'km'], [hms(D.ti), 'durée']]; if (D.d > 100) n.push([hms(D.ti / D.d * 1000), 'allure /km']); $('nu').hidden = D.s === 'ready'; $('nu').innerHTML = n.map(x => '<div><b>' + x[0] + '</b><span>' + x[1] + '</span></div>').join('');
+  if (D.la == null) return; const p = [D.la, D.lo]; tr.setLatLngs((D.tr ? poly(D.tr) : []).concat(D.tr && D.s !== 'ready' ? [p] : [])); rt.setLatLngs(D.rt && !end ? poly(D.rt) : []);
+  if (!me) { me = L.marker(p, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [26, 26] }), keyboard: false }).addTo(map); map.setView(p, 15); } me.setLatLng(p); me.getElement().firstChild.className = 'me' + (old ? ' old' : ''); if (follow && !document.hidden) map.panTo(p);
+  $('bt').hidden = false; $('go').href = 'https://www.google.com/maps/dir/?api=1&destination=' + D.la + ',' + D.lo; $('go').hidden = end;
+}
+async function start() {
+  const h = location.hash.slice(1).split('.'); if (h.length < 2 || !/^nm[A-Za-z0-9]{12,40}$/.test(h[0])) { $('st').textContent = 'Ce lien est incomplet. Demande au coureur de te le renvoyer en entier.'; return; }
+  try { topic = h[0]; key = await crypto.subtle.importKey('raw', un64(h[1]), 'AES-GCM', false, ['decrypt']); if (h[2]) { const s = new TextDecoder().decode(un64(h[2])); if (/^https:\/\/[A-Za-z0-9.:-]+$/.test(s)) server = s; } } catch (e) { $('st').textContent = 'Ce lien est abîmé. Demande au coureur de te le renvoyer.'; return; }
+  map = L.map('map', { zoomControl: false, attributionControl: false }).setView([46.6, 5], 6); L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', { maxZoom: 18, attribution: '© IGN' }).addTo(map);
+  L.control.attribution({ position: 'topright', prefix: 'Leaflet' }).addTo(map);
+  rt = L.polyline([], { color: '#1b4fd8', weight: 4, opacity: .55, dashArray: '2 9', interactive: false }).addTo(map); tr = L.polyline([], { color: '#c8432a', weight: 5, interactive: false }).addTo(map);
+  map.on('dragstart', () => { follow = false; }); $('ce').onclick = () => { follow = true; if (me) map.setView(me.getLatLng(), Math.max(15, map.getZoom())); }; document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); setInterval(draw, 5000); poll();
+}
+start();
+</script></body></html>
