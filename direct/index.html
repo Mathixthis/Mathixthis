@@ -10,8 +10,13 @@
 #nu{display:flex;justify-content:space-between;gap:12px;margin-top:14px}#nu b{display:block;font:700 29px/1 C;font-variant-numeric:tabular-nums}#nu span{font-size:15px;color:#55706a}
 .b{display:flex;gap:10px;margin-top:14px}.b a,.b button{flex:1;font:600 16px B;text-align:center;text-decoration:none;color:#12302b;background:#dbe7e2;border:0;border-radius:12px;padding:14px 8px;cursor:pointer}.b a:focus-visible,.b button:focus-visible{outline:3px solid #e0a21b}
 .me{width:26px;height:26px;border-radius:13px;background:#c8432a;border:4px solid #fff;box-shadow:0 1px 6px #0007}.me.old{background:#7d8b86}[hidden]{display:none!important}
+#ms{margin-top:14px;border-top:1px solid #d5e0db;padding-top:12px}.q{display:flex;gap:8px;overflow-x:auto;margin-bottom:8px}.q button{flex:none;font:600 15px B;color:#12302b;background:#e9efec;border:0;border-radius:12px;padding:10px 14px;cursor:pointer}
+#fm{display:flex;gap:8px}#fm input{flex:1;min-width:0;font:400 17px B;color:#12302b;border:1.5px solid #7d9890;border-radius:12px;padding:12px;background:#fff}#fm button{flex:none;font:600 16px B;color:#fff;background:#c8432a;border:0;border-radius:12px;padding:0 16px;min-height:50px;cursor:pointer}#mi{width:100%;font:600 16px B;color:#12302b;background:#dbe7e2;border:0;border-radius:12px;padding:14px 8px;margin-top:8px;cursor:pointer}#mi.on{background:#c8432a;color:#fff}
+#ms button:disabled{opacity:.5}#ms button:focus-visible,#ms input:focus-visible{outline:3px solid #e0a21b}#lg{list-style:none;padding:0;font-size:15px;color:#55706a}#lg li{margin-top:8px}#lg .ko{color:#a4331f;font-weight:600}
+@media (max-height:640px){#nu b{font-size:23px}#pan{padding-top:12px}}
 </style></head><body>
-<div id="map"></div><div id="pan"><div><h1 id="ti">Suivi en direct</h1><p id="st" role="status">Connexion...</p><div id="nu" hidden></div><div class="b" id="bt" hidden><button id="ce">Recentrer</button><a id="go" target="_blank" rel="noopener">Y aller</a></div></div></div>
+<div id="map"></div><div id="pan"><div><h1 id="ti">Suivi en direct</h1><p id="st" role="status">Connexion...</p><div id="nu" hidden></div><div class="b" id="bt" hidden><button id="ce">Recentrer</button><a id="go" target="_blank" rel="noopener">Y aller</a></div>
+<div id="ms" hidden><div class="q" id="qk"><button>Allez !</button><button>Bravo !</button><button>Tu gères !</button><button>Tout va bien ?</button></div><form id="fm"><input id="tx" maxlength="240" enterkeyhint="send" autocomplete="off" aria-label="Message au coureur" placeholder="Écris un message"><button>Envoyer</button></form><button id="mi" type="button">Enregistrer un vocal</button><ul id="lg" role="status"></ul></div></div></div>
 <script src="leaflet.js"></script><script>
 'use strict';
 /* Le lien contient : #sujet.clé  (et .relais en option). Ce qui suit le # n'est jamais envoyé à un serveur : le déchiffrement se fait ici, dans le navigateur. */
@@ -36,17 +41,44 @@ function draw() {
   $('ti').textContent = end ? w + ' a terminé' : D.s === 'ready' ? w + ' se prépare' : D.s === 'pause' ? w + ' est en pause' : w + ' court en ce moment'; document.title = $('ti').textContent;
   $('st').textContent = (old ? 'Plus de nouvelles depuis ' + ago(age).replace('il y a ', '') + '. Le plus souvent, c\'est une zone sans réseau.' : (end ? 'Arrivé ' : 'Position ') + ago(age)) + (D.b >= 0 && !end ? ' · batterie ' + D.b + ' %' : ''); $('st').className = old ? 'old' : '';
   const n = [[(D.d / 1000).toFixed(2).replace('.', ','), 'km'], [hms(D.ti), 'durée']]; if (D.d > 100) n.push([hms(D.ti / D.d * 1000), 'allure /km']); $('nu').hidden = D.s === 'ready'; $('nu').innerHTML = n.map(x => '<div><b>' + x[0] + '</b><span>' + x[1] + '</span></div>').join('');
+  if (rec && D.s === 'end') rec.stop(); const shut = !canMail(); if ($('ms').hidden !== shut) { $('ms').hidden = shut; if (map) setTimeout(() => { map.invalidateSize(); if (me && follow) map.panTo(me.getLatLng()); }, 60); } if (sent.length) log();
   if (D.la == null) return; const p = [D.la, D.lo]; tr.setLatLngs((D.tr ? poly(D.tr) : []).concat(D.tr && D.s !== 'ready' ? [p] : [])); rt.setLatLngs(D.rt && !end ? poly(D.rt) : []);
   if (!me) { me = L.marker(p, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [26, 26] }), keyboard: false }).addTo(map); map.setView(p, 15); } me.setLatLng(p); me.getElement().firstChild.className = 'me' + (old ? ' old' : ''); if (follow && !document.hidden) map.panTo(p);
   $('bt').hidden = false; $('go').href = 'https://www.google.com/maps/dir/?api=1&destination=' + D.la + ',' + D.lo; $('go').hidden = end;
 }
+/* ---- Messages au coureur : chiffrés ici avec la clé du lien, lus à voix haute sur son téléphone ---- */
+const b64 = d => { let s = ''; for (let i = 0; i < d.length; i += 8000) s += String.fromCharCode(...d.subarray(i, i + 8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, ''); }, sent = []; let rec = null, sending = false, myName = '';
+async function seal(head, sound) { const h = new TextEncoder().encode(JSON.stringify(head) + '\n'), p = new Uint8Array(h.length + (sound ? sound.length : 0)); p.set(h); if (sound) p.set(sound, h.length); const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, p)), o = new Uint8Array(12 + c.length); o.set(iv); o.set(c, 12); return o; }
+function who() { if (myName) return myName; try { myName = localStorage.getItem('nm-nom') || ''; } catch (e) { } if (!myName) { myName = (prompt('Ton prénom, pour que le coureur sache qui lui parle :') || '').trim().slice(0, 24); try { if (myName) localStorage.setItem('nm-nom', myName); } catch (e) { } } return myName; }
+async function deliver(text, sound, mime) {
+  if (sending || !D || !D.mr) return false; const n = who(); if (!n) { note('Il me faut ton prénom pour envoyer.'); return false; } sending = true; lock();
+  const i = [...crypto.getRandomValues(new Uint8Array(8))].map(x => (x % 36).toString(36)).join(''), m = { i, text: sound ? 'Vocal' : text, st: 'envoi' }; sent.push(m); if (sent.length > 4) sent.shift(); log();
+  try {
+    const d = await seal({ i, n, t: Math.round(Date.now() / 1000), x: sound ? '' : text, m: mime || '' }, sound), u = D.mr + '/' + topic + 'm';
+    const r = await fetch(sound ? u + '?filename=vocal.bin' : u, { method: 'POST', body: sound ? new Blob([d]) : b64(d) }); m.st = r.ok ? 'ok' : r.status === 429 ? 'trop' : 'ko'; m.at = Date.now();
+  } catch (e) { m.st = 'ko'; } sending = false; lock(); log(); if (m.st === 'ok') setTimeout(poll, 7000); return m.st === 'ok';
+}
+const lock = () => { document.querySelectorAll('#fm button,#qk button').forEach(b => { b.disabled = sending || !!rec; }); $('mi').disabled = sending; };
+function note(t) { const l = document.createElement('li'); l.className = 'ko'; l.textContent = t; $('lg').replaceChildren(l); }
+function log() { const ak = D && D.ak ? D.ak.split(',') : [], w = D && D.n || 'le coureur'; $('lg').replaceChildren(...sent.slice().reverse().map(m => { const l = document.createElement('li'), got = ak.includes(m.i); l.textContent = m.text + ' : ' + (got ? 'reçu par ' + w : m.st === 'envoi' ? 'envoi...' : m.st === 'ok' ? Date.now() - m.at > 120000 ? 'envoyé, pas encore reçu (zone sans réseau ?)' : 'envoyé' : m.st === 'trop' ? 'trop de messages, réessaie dans une minute' : 'pas envoyé, réessaie'); if (!got && (m.st === 'ko' || m.st === 'trop')) l.className = 'ko'; return l; })); }
+async function talk() {
+  if (rec) return rec.stop(); if (!who()) return; let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true } }); } catch (e) { return note('Micro refusé. Autorise-le dans les réglages du navigateur, ou écris un message.'); }
+  const mime = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '', C = [], t0 = Date.now(), b = $('mi'); try { rec = new MediaRecorder(s, Object.assign({ audioBitsPerSecond: 32000 }, mime ? { mimeType: mime } : {})); } catch (e) { s.getTracks().forEach(t => t.stop()); rec = null; return note('Ce navigateur ne sait pas enregistrer. Écris un message.'); }
+  const kind = rec.mimeType || mime; rec.ondataavailable = e => { if (e.data.size) C.push(e.data); }; b.classList.add('on'); lock(); const tick = () => { const n = Math.round((Date.now() - t0) / 1000); b.textContent = 'Touche pour envoyer (' + n + ' s)'; if (n >= 45 && rec) rec.stop(); }, k = setInterval(tick, 250); tick();
+  rec.onstop = async () => { clearInterval(k); s.getTracks().forEach(t => t.stop()); rec = null; b.classList.remove('on'); b.textContent = 'Enregistrer un vocal'; lock(); if (Date.now() - t0 < 800) return note('Trop court. Touche, parle, puis touche à nouveau.'); const d = new Uint8Array(await new Blob(C).arrayBuffer()); if (d.length > 1400000) return note('Ce vocal est trop lourd.'); deliver('', d, kind); }; rec.start();
+}
+function mailbox() {
+  $('fm').onsubmit = async e => { e.preventDefault(); const t = $('tx').value.trim(); if (t && await deliver(t)) $('tx').value = ''; }; document.querySelectorAll('#qk button').forEach(b => { b.onclick = () => deliver(b.textContent); }); $('mi').onclick = talk; if (!window.MediaRecorder || !navigator.mediaDevices) $('mi').hidden = true;
+}
+/* Le téléphone du coureur annonce le serveur à utiliser. Sans annonce, l'envoi reste masqué. */
+const canMail = () => !!(D && D.s !== 'end' && /^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(D.mr || '') && Date.now() / 1000 - D.t < 3600);
 async function start() {
   const h = location.hash.slice(1).split('.'); if (h.length < 2 || !/^nm[A-Za-z0-9]{12,40}$/.test(h[0])) { $('st').textContent = 'Ce lien est incomplet. Demande au coureur de te le renvoyer en entier.'; return; }
-  try { topic = h[0]; key = await crypto.subtle.importKey('raw', un64(h[1]), 'AES-GCM', false, ['decrypt']); if (h[2]) { const s = new TextDecoder().decode(un64(h[2])); if (/^https:\/\/[A-Za-z0-9.:-]+$/.test(s)) server = s; } } catch (e) { $('st').textContent = 'Ce lien est abîmé. Demande au coureur de te le renvoyer.'; return; }
+  try { topic = h[0]; key = await crypto.subtle.importKey('raw', un64(h[1]), 'AES-GCM', false, ['decrypt', 'encrypt']); if (h[2]) { const s = new TextDecoder().decode(un64(h[2])); if (/^https:\/\/[A-Za-z0-9.:-]+$/.test(s)) server = s; } } catch (e) { $('st').textContent = 'Ce lien est abîmé. Demande au coureur de te le renvoyer.'; return; }
   map = L.map('map', { zoomControl: false, attributionControl: false }).setView([46.6, 5], 6); L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', { maxZoom: 18, attribution: '© IGN' }).addTo(map);
   L.control.attribution({ position: 'topright', prefix: 'Leaflet' }).addTo(map);
   rt = L.polyline([], { color: '#1b4fd8', weight: 4, opacity: .55, dashArray: '2 9', interactive: false }).addTo(map); tr = L.polyline([], { color: '#c8432a', weight: 5, interactive: false }).addTo(map);
-  map.on('dragstart', () => { follow = false; }); $('ce').onclick = () => { follow = true; if (me) map.setView(me.getLatLng(), Math.max(15, map.getZoom())); }; document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); setInterval(draw, 5000); poll();
+  map.on('dragstart', () => { follow = false; }); $('ce').onclick = () => { follow = true; if (me) map.setView(me.getLatLng(), Math.max(15, map.getZoom())); }; document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); setInterval(draw, 5000); mailbox(); poll();
 }
 start();
 </script></body></html>
