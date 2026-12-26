@@ -4,10 +4,10 @@
 <style>
 @font-face{font-family:B;font-weight:400;src:url(barlow-latin-400-normal.woff2)}@font-face{font-family:B;font-weight:600;src:url(barlow-latin-600-normal.woff2)}@font-face{font-family:C;font-weight:700;src:url(barlow-condensed-latin-700-normal.woff2)}
 *{box-sizing:border-box;margin:0}html,body{height:100%}body{font:400 17px/1.4 B,sans-serif;color:#12302b;background:#e9efec;display:flex;flex-direction:column}
-#map{flex:1;min-height:0;background:#dfe7e1}.leaflet-container{font:400 12px B,sans-serif}
-#pan{background:#fff;padding:16px 18px calc(16px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;margin-top:-18px;position:relative;z-index:1000}
+#map{flex:1 0 42%;min-height:0;background:#dfe7e1}.leaflet-container{font:400 12px B,sans-serif}
+#pan{background:#fff;padding:16px 18px calc(16px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;margin-top:-18px;position:relative;z-index:1000;flex:0 1 auto;min-height:0;overflow-y:auto}
 #pan>div{max-width:640px;margin:auto}h1{font:700 27px/1.1 C}#st{color:#55706a;margin-top:4px}#st.old{color:#a4331f;font-weight:600}
-#nu{display:flex;justify-content:space-between;gap:12px;margin-top:14px}#nu b{display:block;font:700 29px/1 C;font-variant-numeric:tabular-nums}#nu span{font-size:15px;color:#55706a}
+#nu{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:12px;margin-top:14px}.fin{width:22px;height:22px;border-radius:11px;background:#12302b;border:4px solid #fff;box-shadow:0 1px 5px #0007}#nu b{display:block;font:700 29px/1 C;font-variant-numeric:tabular-nums}#nu span{font-size:15px;color:#55706a}
 .b{display:flex;gap:10px;margin-top:14px}.b a,.b button{flex:1;font:600 16px B;text-align:center;text-decoration:none;color:#12302b;background:#dbe7e2;border:0;border-radius:12px;padding:14px 8px;cursor:pointer}.b a:focus-visible,.b button:focus-visible{outline:3px solid #e0a21b}
 .me{width:26px;height:26px;border-radius:13px;background:#c8432a;border:4px solid #fff;box-shadow:0 1px 6px #0007}.me.old{background:#7d8b86}[hidden]{display:none!important}
 #ms{margin-top:14px;border-top:1px solid #d5e0db;padding-top:12px}.q{display:flex;gap:8px;overflow-x:auto;margin-bottom:8px}.q button{flex:none;font:600 15px B;color:#12302b;background:#e9efec;border:0;border-radius:12px;padding:10px 14px;cursor:pointer}
@@ -16,13 +16,13 @@
 #rp{margin-top:12px;max-height:190px;overflow-y:auto}#rp div{background:#e9f3ee;border-radius:12px;padding:10px 12px;margin-bottom:8px}#rp b{display:block;font-weight:600;font-size:15px;margin-bottom:6px}#rp audio{width:100%;height:42px;display:block}
 @media (max-height:640px){#nu b{font-size:23px}#pan{padding-top:12px}}
 </style></head><body>
-<div id="map"></div><div id="pan"><div><h1 id="ti">Suivi en direct</h1><p id="st" role="status">Connexion...</p><div id="nu" hidden></div><div class="b" id="bt" hidden><button id="ce">Recentrer</button><a id="go" target="_blank" rel="noopener">Y aller</a></div>
+<div id="map"></div><div id="pan"><div><h1 id="ti">Suivi en direct</h1><p id="st" role="status">Connexion...</p><div id="nu" hidden></div><div class="b" id="bt" hidden><button id="ce">Recentrer</button><button id="pa" hidden>Parcours</button><a id="go" target="_blank" rel="noopener">Y aller</a></div>
 <div id="rp" role="status" hidden></div><div id="ms" hidden><div class="q" id="qk"><button>Allez !</button><button>Bravo !</button><button>Tu gères !</button><button>Tout va bien ?</button></div><form id="fm"><input id="tx" maxlength="240" enterkeyhint="send" autocomplete="off" aria-label="Message au coureur" placeholder="Écris un message"><button>Envoyer</button></form><button id="mi" type="button">Enregistrer un vocal</button><ul id="lg" role="status"></ul></div></div></div>
 <script src="leaflet.js"></script><script>
 'use strict';
 /* Le lien contient : #sujet.clé  (et .relais en option). Ce qui suit le # n'est jamais envoyé à un serveur : le déchiffrement se fait ici, dans le navigateur. */
 const $ = i => document.getElementById(i), un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-let key, topic, server = 'https://ntfy.sh', last = '', D = null, map, me, tr, rt, follow = true, fails = 0, timer;
+let key, topic, server = 'https://ntfy.sh', last = '', D = null, map, me, tr, rt, rc, fin = null, follow = true, fails = 0, timer;
 function poly(s) { const o = []; let i = 0, a = 0, b = 0; const n = () => { let r = 0, h = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << h; h += 5; } while (c >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }; while (i < s.length) { a += n(); b += n(); o.push([a / 1e5, b / 1e5]); } return o; }
 const hms = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(Math.round(s % 60)).padStart(2, '0'); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + x; };
 const ago = s => s < 60 ? 'il y a ' + Math.max(1, Math.round(s)) + ' s' : s < 3600 ? 'il y a ' + Math.round(s / 60) + ' min' : 'il y a ' + Math.floor(s / 3600) + ' h ' + Math.round(s / 60 % 60) + ' min';
@@ -41,9 +41,9 @@ function draw() {
   const age = Date.now() / 1000 - D.t, end = D.s === 'end', old = !end && age > 600, w = D.n || 'Le coureur';
   $('ti').textContent = end ? w + ' a terminé' : D.s === 'ready' ? w + ' se prépare' : D.s === 'pause' ? w + ' est en pause' : w + ' court en ce moment'; document.title = $('ti').textContent;
   $('st').textContent = (old ? 'Plus de nouvelles depuis ' + ago(age).replace('il y a ', '') + '. Le plus souvent, c\'est une zone sans réseau.' : (end ? 'Arrivé ' : 'Position ') + ago(age)) + (D.b >= 0 && !end ? ' · batterie ' + D.b + ' %' : ''); $('st').className = old ? 'old' : '';
-  const n = [[(D.d / 1000).toFixed(2).replace('.', ','), 'km'], [hms(D.ti), 'durée']]; if (D.d > 100) n.push([hms(D.ti / D.d * 1000), 'allure /km']); $('nu').hidden = D.s === 'ready'; $('nu').innerHTML = n.map(x => '<div><b>' + x[0] + '</b><span>' + x[1] + '</span></div>').join('');
+  const n = [[(D.d / 1000).toFixed(2).replace('.', ','), 'km'], [hms(D.ti), 'durée']]; if (D.d > 100) n.push([hms(D.ti / D.d * 1000), 'allure /km']); if (D.rm > 30 && !end && !old) { n.push([(D.rm / 1000).toFixed(1).replace('.', ','), 'km restants']); if (D.d > 500 && D.s === 'run') { const a = new Date((D.t + D.rm * D.ti / D.d) * 1000); n.push([a.getHours() + ' h ' + String(a.getMinutes()).padStart(2, '0'), 'arrivée prévue']); } } $('nu').hidden = D.s === 'ready'; $('nu').innerHTML = n.map(x => '<div><b>' + x[0] + '</b><span>' + x[1] + '</span></div>').join('');
   if (rec && D.s === 'end') rec.stop(); const shut = !canMail(); if ($('ms').hidden !== shut) { $('ms').hidden = shut; if (map) setTimeout(() => { map.invalidateSize(); if (me && follow) map.panTo(me.getLatLng()); }, 60); } if (sent.length) log();
-  if (D.la == null) return; const p = [D.la, D.lo]; tr.setLatLngs((D.tr ? poly(D.tr) : []).concat(D.tr && D.s !== 'ready' ? [p] : [])); rt.setLatLngs(D.rt && !end ? poly(D.rt) : []);
+  if (D.la == null) return; const p = [D.la, D.lo]; tr.setLatLngs((D.tr ? poly(D.tr) : []).concat(D.tr && D.s !== 'ready' ? [p] : [])); const R = D.rt ? poly(D.rt) : [], k = D.rt || ''; if (k !== draw.k) { draw.k = k; rt.setLatLngs(R); rc.setLatLngs(R); $('pa').hidden = R.length < 2; if (fin) fin.remove(); fin = R.length > 1 ? L.marker(R[R.length - 1], { icon: L.divIcon({ className: '', html: '<div class="fin"></div>', iconSize: [22, 22] }), interactive: false, keyboard: false, zIndexOffset: -500 }).addTo(map) : null; }
   if (!me) { me = L.marker(p, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [26, 26] }), keyboard: false }).addTo(map); map.setView(p, 15); } me.setLatLng(p); me.getElement().firstChild.className = 'me' + (old ? ' old' : ''); if (follow && !document.hidden) map.panTo(p);
   $('bt').hidden = false; $('go').href = 'https://www.google.com/maps/dir/?api=1&destination=' + D.la + ',' + D.lo; $('go').hidden = end;
 }
@@ -94,8 +94,8 @@ async function start() {
   try { topic = h[0]; key = await crypto.subtle.importKey('raw', un64(h[1]), 'AES-GCM', false, ['decrypt', 'encrypt']); if (h[2]) { const s = new TextDecoder().decode(un64(h[2])); if (/^https:\/\/[A-Za-z0-9.:-]+$/.test(s)) server = s; } } catch (e) { $('st').textContent = 'Ce lien est abîmé. Demande au coureur de te le renvoyer.'; return; }
   map = L.map('map', { zoomControl: false, attributionControl: false }).setView([46.6, 5], 6); L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', { maxZoom: 18, attribution: '© IGN' }).addTo(map);
   L.control.attribution({ position: 'topright', prefix: 'Leaflet' }).addTo(map);
-  rt = L.polyline([], { color: '#1b4fd8', weight: 4, opacity: .55, dashArray: '2 9', interactive: false }).addTo(map); tr = L.polyline([], { color: '#c8432a', weight: 5, interactive: false }).addTo(map);
-  map.on('dragstart', () => { follow = false; }); $('ce').onclick = () => { follow = true; if (me) map.setView(me.getLatLng(), Math.max(15, map.getZoom())); }; document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); setInterval(draw, 5000); mailbox(); poll();
+  rc = L.polyline([], { color: '#fff', weight: 9, opacity: .9, interactive: false }).addTo(map); rt = L.polyline([], { color: '#1b4fd8', weight: 5, opacity: .85, interactive: false }).addTo(map); tr = L.polyline([], { color: '#c8432a', weight: 5, interactive: false }).addTo(map);
+  map.on('dragstart', () => { follow = false; }); $('ce').onclick = () => { follow = true; if (me) map.setView(me.getLatLng(), Math.max(15, map.getZoom())); }; $('pa').onclick = () => { follow = false; const b = L.latLngBounds(rt.getLatLngs()); if (me) b.extend(me.getLatLng()); map.fitBounds(b, { paddingTopLeft: [24, 40], paddingBottomRight: [24, 40] }); }; document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); setInterval(draw, 5000); mailbox(); poll();
 }
 start();
 </script></body></html>
