@@ -13,10 +13,11 @@
 #ms{margin-top:14px;border-top:1px solid #d5e0db;padding-top:12px}.q{display:flex;gap:8px;overflow-x:auto;margin-bottom:8px}.q button{flex:none;font:600 15px B;color:#12302b;background:#e9efec;border:0;border-radius:12px;padding:10px 14px;cursor:pointer}
 #fm{display:flex;gap:8px}#fm input{flex:1;min-width:0;font:400 17px B;color:#12302b;border:1.5px solid #7d9890;border-radius:12px;padding:12px;background:#fff}#fm button{flex:none;font:600 16px B;color:#fff;background:#c8432a;border:0;border-radius:12px;padding:0 16px;min-height:50px;cursor:pointer}#mi{width:100%;font:600 16px B;color:#12302b;background:#dbe7e2;border:0;border-radius:12px;padding:14px 8px;margin-top:8px;cursor:pointer}#mi.on{background:#c8432a;color:#fff}
 #ms button:disabled{opacity:.5}#ms button:focus-visible,#ms input:focus-visible{outline:3px solid #e0a21b}#lg{list-style:none;padding:0;font-size:15px;color:#55706a}#lg li{margin-top:8px}#lg .ko{color:#a4331f;font-weight:600}
+#rp{margin-top:12px;max-height:190px;overflow-y:auto}#rp div{background:#e9f3ee;border-radius:12px;padding:10px 12px;margin-bottom:8px}#rp b{display:block;font-weight:600;font-size:15px;margin-bottom:6px}#rp audio{width:100%;height:42px;display:block}
 @media (max-height:640px){#nu b{font-size:23px}#pan{padding-top:12px}}
 </style></head><body>
 <div id="map"></div><div id="pan"><div><h1 id="ti">Suivi en direct</h1><p id="st" role="status">Connexion...</p><div id="nu" hidden></div><div class="b" id="bt" hidden><button id="ce">Recentrer</button><a id="go" target="_blank" rel="noopener">Y aller</a></div>
-<div id="ms" hidden><div class="q" id="qk"><button>Allez !</button><button>Bravo !</button><button>Tu gères !</button><button>Tout va bien ?</button></div><form id="fm"><input id="tx" maxlength="240" enterkeyhint="send" autocomplete="off" aria-label="Message au coureur" placeholder="Écris un message"><button>Envoyer</button></form><button id="mi" type="button">Enregistrer un vocal</button><ul id="lg" role="status"></ul></div></div></div>
+<div id="rp" role="status" hidden></div><div id="ms" hidden><div class="q" id="qk"><button>Allez !</button><button>Bravo !</button><button>Tu gères !</button><button>Tout va bien ?</button></div><form id="fm"><input id="tx" maxlength="240" enterkeyhint="send" autocomplete="off" aria-label="Message au coureur" placeholder="Écris un message"><button>Envoyer</button></form><button id="mi" type="button">Enregistrer un vocal</button><ul id="lg" role="status"></ul></div></div></div>
 <script src="leaflet.js"></script><script>
 'use strict';
 /* Le lien contient : #sujet.clé  (et .relais en option). Ce qui suit le # n'est jamais envoyé à un serveur : le déchiffrement se fait ici, dans le navigateur. */
@@ -62,11 +63,27 @@ const lock = () => { document.querySelectorAll('#fm button,#qk button').forEach(
 function note(t) { const l = document.createElement('li'); l.className = 'ko'; l.textContent = t; $('lg').replaceChildren(l); }
 function log() { const ak = D && D.ak ? D.ak.split(',') : [], w = D && D.n || 'le coureur'; $('lg').replaceChildren(...sent.slice().reverse().map(m => { const l = document.createElement('li'), got = ak.includes(m.i); l.textContent = m.text + ' : ' + (got ? 'reçu par ' + w : m.st === 'envoi' ? 'envoi...' : m.st === 'ok' ? Date.now() - m.at > 120000 ? 'envoyé, pas encore reçu (zone sans réseau ?)' : 'envoyé' : m.st === 'trop' ? 'trop de messages, réessaie dans une minute' : 'pas envoyé, réessaie'); if (!got && (m.st === 'ko' || m.st === 'trop')) l.className = 'ko'; return l; })); }
 async function talk() {
-  if (rec) return rec.stop(); if (!who()) return; let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true } }); } catch (e) { return note('Micro refusé. Autorise-le dans les réglages du navigateur, ou écris un message.'); }
+  if (rec) return rec.stop(); if (!who()) return; let s; try { s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true } }); } catch (e) { return note('Micro refusé. Autorise-le dans les réglages du navigateur, ou écris un message.'); }
   const mime = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '', C = [], t0 = Date.now(), b = $('mi'); try { rec = new MediaRecorder(s, Object.assign({ audioBitsPerSecond: 32000 }, mime ? { mimeType: mime } : {})); } catch (e) { s.getTracks().forEach(t => t.stop()); rec = null; return note('Ce navigateur ne sait pas enregistrer. Écris un message.'); }
   const kind = rec.mimeType || mime; rec.ondataavailable = e => { if (e.data.size) C.push(e.data); }; b.classList.add('on'); lock(); const tick = () => { const n = Math.round((Date.now() - t0) / 1000); b.textContent = 'Touche pour envoyer (' + n + ' s)'; if (n >= 45 && rec) rec.stop(); }, k = setInterval(tick, 250); tick();
   rec.onstop = async () => { clearInterval(k); s.getTracks().forEach(t => t.stop()); rec = null; b.classList.remove('on'); b.textContent = 'Enregistrer un vocal'; lock(); if (Date.now() - t0 < 800) return note('Trop court. Touche, parle, puis touche à nouveau.'); const d = new Uint8Array(await new Blob(C).arrayBuffer()); if (d.length > 1400000) return note('Ce vocal est trop lourd.'); deliver('', d, kind); }; rec.start();
 }
+/* ---- Réponses vocales du coureur ---- */
+const RP = { srv: '', last: '', seen: new Set(), at: 0 };
+async function replies() {
+  if (D && /^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(D.mr || '')) { if (RP.srv !== D.mr) { RP.srv = D.mr; RP.last = ''; } } if (!RP.srv || Date.now() - RP.at < 9000) return; RP.at = Date.now();
+  const r = await fetch(RP.srv + '/' + topic + 'r/json?poll=1&since=' + (RP.last || '3h'), { cache: 'no-store' }); if (!r.ok) return;
+  for (const l of (await r.text()).split('\n')) {
+    let m; try { m = JSON.parse(l); } catch (e) { continue; } if (m.event !== 'message') continue; const u = m.attachment && m.attachment.url;
+    try {
+      if (u && u.startsWith(RP.srv + '/file/')) { const f = await fetch(u); if (!f.ok) throw 0; const d = new Uint8Array(await f.arrayBuffer()), p = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12))), n = p.indexOf(10), h = JSON.parse(new TextDecoder().decode(p.slice(0, n))); if (n > 0 && !RP.seen.has(h.i)) { RP.seen.add(h.i); reply(h, p.slice(n + 1)); } }
+    } catch (e) { if (e instanceof TypeError) return; } RP.last = m.id;
+  }
+}
+function reply(h, sound) {
+  const d = document.createElement('div'), b = document.createElement('b'), a = document.createElement('audio'), t = new Date(h.t * 1000); b.textContent = 'Réponse de ' + (h.n || 'ton coureur') + ', ' + t.getHours() + ' h ' + String(t.getMinutes()).padStart(2, '0'); a.controls = true; a.preload = 'auto'; a.src = URL.createObjectURL(new Blob([sound], { type: 'audio/mp4' })); d.append(b, a); $('rp').prepend(d); $('rp').hidden = false; if (map) setTimeout(() => map.invalidateSize(), 60);
+}
+setInterval(() => { if (!document.hidden) replies().catch(() => { }); }, 5000);
 function mailbox() {
   $('fm').onsubmit = async e => { e.preventDefault(); const t = $('tx').value.trim(); if (t && await deliver(t)) $('tx').value = ''; }; document.querySelectorAll('#qk button').forEach(b => { b.onclick = () => deliver(b.textContent); }); $('mi').onclick = talk; if (!window.MediaRecorder || !navigator.mediaDevices) $('mi').hidden = true;
 }
